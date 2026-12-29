@@ -21,6 +21,7 @@ import foam from './water/foam.js';
 import ripples from './water/ripples.js';
 import shore from './water/shore.js';
 import spray from './water/spray.js';
+import waterfalls from './water/waterfalls.js';
 import swash from './water/swash.js';
 import water from './water/water.js';
 import history from './world/history.js';
@@ -30,7 +31,7 @@ import { SEABED, SIZE, RES, Terrain } from './world/terrain.js';
 // Effects the island can do without, should they crash the graphics driver.
 const OPTIONAL = new Set(['ripples', 'rocks', 'palms', 'trees', 'grass', 'beach', 'fish', 'sky', 'spray']);
 // Creation order, and the order in which hooks run within a frame.
-const MODULES = { scatter, history, shore, swash, foam, caustics, ripples, terrain: surface, rocks, palms, trees, grass, beach, fish, sky, water, spray, post, editor };
+const MODULES = { scatter, history, shore, swash, foam, caustics, ripples, terrain: surface, rocks, palms, trees, grass, beach, fish, sky, water, waterfalls, spray, post, editor };
 const SHADOW_RES = 2048;
 
 const query = Object.fromEntries(new URLSearchParams(location.search));

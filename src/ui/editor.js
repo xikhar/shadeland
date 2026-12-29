@@ -23,6 +23,8 @@ const TOOLS = {
   'paint-grass': { group: 'paint', label: 'Grass', key: '8', options: SCULPT, does: 'Turns the ground to meadow', tint: [0.66, 0.77, 0.42] },
   'paint-rock': { group: 'paint', label: 'Bare rock', key: '8', options: SCULPT, does: 'Turns the ground to rock', tint: [0.79, 0.66, 0.55] },
   'paint-auto': { group: 'paint', label: 'Natural', key: '8', options: SCULPT, does: 'Lets nature decide again', tint: [0.65, 0.8, 0.73] },
+  waterfall: { group: 'paint', label: 'Waterfall', key: '8', options: ['size'], does: 'Drag downhill to pour water. Shift brushes away a stream', tint: [0.32, 0.81, 0.85] },
+
   // `foot` is the radius of ground an item keeps for itself, as a share of its scale; `dry` ones need land.
   // `body` is how far it reaches around its foot and how high, in the same way; palms lean, so they reach far.
   rock: { group: 'place', label: 'Rock', key: '9', options: SCATTER, does: EACH, scale: [0.4, 5], foot: 0.5, body: [0.6, 0.8] },
@@ -167,7 +169,7 @@ export default async function create(ctx) {
   // Options as the sliders hold them. Brush size is a share of the view, so it feels the same at every zoom.
   const options = { size: 0.58, strength: 0.45, density: 0.5, cliff: 6 };
   // Below the smallest radius a brush would fall between the cells of the terrain.
-  const radius = () => clamp(0.04 * 15 ** options.size * Math.max(camera.pose.dist * camera.tanHalf, 1.5), 0.4, 42);
+  const radius = () => tool === 'waterfall' ? 0.4 * 15 ** options.size : clamp(0.04 * 15 ** options.size * Math.max(camera.pose.dist * camera.tanHalf, 1.5), 0.4, 42);
   /** Size of an item to be placed (m) for a position of the slider. */
   const sizeAt = (k) => lerp(...TOOLS[tool].scale, clamp(k) ** 1.6);
   const metres = (m) => `${m.toFixed(m < 1 ? 2 : m < 10 ? 1 : 0)} m`;
@@ -525,6 +527,11 @@ export default async function create(ctx) {
     lastRay = rayAt(pointer.x, pointer.y);
     ctx.world.begin();
     stroke = { px: brush.x, pz: brush.z, level: brush.y, splash: 0, time: 0, placed: false, plucked: null };
+    if (tool === 'waterfall') {
+      stroke.remove = pointer.shift;
+      stroke.points = [[brush.x, brush.z]];
+      stroke.width = 2 * radius();
+    }
   }
   function endStroke() {
     if (!stroke) return;
@@ -653,9 +660,30 @@ export default async function create(ctx) {
     stroke.plucked = { x: pointer.x, y: pointer.y, at: stroke.time };
   }
 
+  function pour() {
+    const { points, width, remove } = stroke, { x, z } = brush, paths = ctx.world.waterfalls;
+    if (remove) {
+      // A fast drag or a steep cliff can put two samples more than a brush-width apart.
+      const keep = paths.filter((f) => !f.points.some(([a, b], i) => {
+        if (!i) return false;
+        const [u, v] = f.points[i - 1], dx = a - u, dz = b - v;
+        const t = clamp(((x - u) * dx + (z - v) * dz) / (dx * dx + dz * dz || 1));
+        return Math.hypot(u + t * dx - x, v + t * dz - z) < (width + f.width) / 2;
+      }));
+      if (keep.length !== paths.length) ctx.world.waterfalls = keep;
+      return;
+    }
+    const [a, b] = points[points.length - 1];
+    if (points.length >= 256 || (points.length === 1 && paths.length >= 24) || Math.hypot(a - x, b - z) < width * 0.12) return;
+    stroke.points = [...points, [x, z]];
+    const others = points.length === 1 ? paths : paths.slice(0, -1);
+    ctx.world.waterfalls = [...others, { width, points: stroke.points }];
+  }
+
   function work(dt) {
     const { group } = TOOLS[tool];
-    if (tool === 'erase') {
+    if (tool === 'waterfall') pour();
+    else if (tool === 'erase') {
       pluck();
       ctx.scatter.erase(brush.x, brush.z, radius());
       terrain.brush({ tool: 'clear', x: brush.x, z: brush.z, radius: radius(), strength: 3, dt });
@@ -806,7 +834,11 @@ export default async function create(ctx) {
   const release = (e) => {
     const wasPair = touches.size > 1;
     // A press can begin and end between two frames; it still does a tap's worth of work.
-    if (e.type === 'pointerup' && stroke && brush.on && drag?.id === e.pointerId) {
+    if (e.type === 'pointerup' && stroke && tool === 'waterfall' && drag?.id === e.pointerId) {
+      track(e);
+      aim();
+      if (brush.on) pour();
+    } else if (e.type === 'pointerup' && stroke && brush.on && drag?.id === e.pointerId) {
       const owed = clamp((e.timeStamp - drag.at) / 1000, TAP, 0.1) - stroke.time;
       if (owed > 0) work(owed);
     }
@@ -961,6 +993,12 @@ export default async function create(ctx) {
   function readout() {
     const now = TOOLS[effective()];
     if (brush.edge) return panel.setReadout('The map ends here', pointer);
+    if (brush.on && tool === 'waterfall') {
+      if (stroke?.remove ?? pointer.shift) return panel.setReadout('Erase stream', pointer);
+      if (stroke?.points.length === 256) return panel.setReadout('Start another stroke', pointer);
+      if (ctx.world.waterfalls.length >= 24 && !(stroke?.points.length > 1)) return panel.setReadout('24 streams · Shift to erase', pointer);
+      if (!stroke) return panel.setReadout('Drag downhill · Shift to erase', pointer);
+    }
     if (!brush.on || (now.group !== 'sculpt' && !now.scale)) return panel.setReadout('');
     if (now.scale) return panel.setReadout(next.fit ? '' : next.block, pointer);
     const h = Math.round((terrain.heightAt(brush.x, brush.z) - params.tide) * 10);

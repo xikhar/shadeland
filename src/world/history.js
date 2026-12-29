@@ -131,6 +131,7 @@ export default async function create(ctx) {
   ];
   const [land, cover] = layers;
   let lists = null, plan = terrain.seed;
+  let paths = [], prior = paths; // Strokes replace, never mutate, their point list.
   let closing = null; // what is left to do for the stroke that just ended
   terrain.edited = null;
 
@@ -165,6 +166,8 @@ export default async function create(ctx) {
   /** Swaps an entry with the live state and returns the entry that reverses it. */
   const swap = (entry) => {
     const back = { seed: terrain.seed, lists: scatter.snapshot(), parts: entry.parts.map((part, i) => part && cut(layers[i], layers[i].live, part.rect)), settings: entry.settings && settings() };
+    back.paths = paths;
+    paths = entry.paths;
     terrain.seed = plan = entry.seed;
     entry.parts.forEach((part, i) => {
       if (!part) return;
@@ -201,7 +204,7 @@ export default async function create(ctx) {
       rects = layers.map((l) => changes(l, area));
       yield;
     }
-    if (!rects[0] && !rects[1] && !before) {
+    if (!rects[0] && !rects[1] && !before && paths === prior) {
       if (same(old, scatter.items)) return false;
       if (area) {
         // The ground came to rest as it was, but rocks on it were rebuilt meanwhile.
@@ -215,7 +218,7 @@ export default async function create(ctx) {
       yield* scatter.colonise({ x0, z0, x1, z1 }, (x, z) => land.base[index(z) * terrain.res + index(x)] > LAND);
       yield;
     }
-    undo.push({ seed: plan, lists: old, parts: layers.map((l, i) => rects[i] && cut(l, l.base, rects[i])), settings: before });
+    undo.push({ seed: plan, lists: old, paths: prior, parts: layers.map((l, i) => rects[i] && cut(l, l.base, rects[i])), settings: before });
     layers.forEach((l, i) => rects[i] && rows(l, rects[i], (a, b) => l.base.set(l.live.subarray(a, b), a)));
     if (undo.length > LIMIT) undo.shift();
     redo.length = 0;
@@ -240,6 +243,8 @@ export default async function create(ctx) {
   };
 
   ctx.world = {
+    get waterfalls() { return paths; },
+    set waterfalls(next) { paths = next; },
     /** `fn()` runs after every finished edit, undo, redo, new island and load. */
     onChange(fn) {
       listeners.add(fn);
@@ -248,6 +253,7 @@ export default async function create(ctx) {
     begin() {
       finish();
       lists = scatter.snapshot();
+      prior = paths;
       plan = terrain.seed;
       terrain.startStroke();
     },
@@ -275,6 +281,7 @@ export default async function create(ctx) {
     regenerate(seed) {
       this.begin();
       terrain.generate(seed);
+      paths = [];
       terrain.flush();
       scatter.populate(seed);
       finish(settings());
@@ -286,6 +293,7 @@ export default async function create(ctx) {
       const channel = (c) => pack(Uint8Array.from({ length: count }, (_, i) => paint[i * 4 + c]), paintRes);
       return {
         version: VERSION, seed: terrain.seed, params: settings(),
+        ...(paths.length && { waterfalls: structuredClone(paths) }),
         heights: pack(Int32Array.from(terrain.heights, (h) => (h + ORIGIN) * STEPS), res), paint: [0, 1, 2, 3].map(channel), items: scatter.save(),
       };
     },
@@ -306,11 +314,18 @@ export default async function create(ctx) {
       }
       const items = data.version < 3 ? upgrade(data.items, size) : data.items;
       checkItems(items, size);
+      const falls = data.waterfalls === undefined ? [] : data.waterfalls;
+      if (!Array.isArray(falls) || falls.length > 24 || !falls.every((f) =>
+        f && Number.isFinite(f.width) && f.width >= 0.8 && f.width <= 12 &&
+        Array.isArray(f.points) && f.points.length >= 2 && f.points.length <= 256 &&
+        f.points.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v) && Math.abs(v) <= size / 2))
+      )) throw new Error('bad waterfalls');
       const heights = unpack(data.heights, new Int32Array(res * res), res, (PEAK + ORIGIN) * STEPS);
       const channels = paint.map((text) => unpack(text, new Uint8Array(paintRes * paintRes), paintRes, 255));
 
       this.begin();
       const before = settings();
+      paths = structuredClone(falls);
       for (let i = 0; i < heights.length; i++) terrain.heights[i] = heights[i] / STEPS - ORIGIN;
       for (let c = 0; c < 4; c++) for (let i = 0; i < paintRes * paintRes; i++) terrain.paint[i * 4 + c] = channels[c]?.[i] ?? 0;
       terrain.seed = seed;
