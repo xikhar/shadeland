@@ -21,6 +21,7 @@ import foam from './water/foam.js';
 import ripples from './water/ripples.js';
 import shore from './water/shore.js';
 import spray from './water/spray.js';
+import lakes from './water/lakes.js';
 import swash from './water/swash.js';
 import water from './water/water.js';
 import history from './world/history.js';
@@ -30,7 +31,7 @@ import { SEABED, SIZE, RES, Terrain } from './world/terrain.js';
 // Effects the island can do without, should they crash the graphics driver.
 const OPTIONAL = new Set(['ripples', 'rocks', 'palms', 'trees', 'grass', 'beach', 'fish', 'sky', 'spray']);
 // Creation order, and the order in which hooks run within a frame.
-const MODULES = { scatter, history, shore, swash, foam, caustics, ripples, terrain: surface, rocks, palms, trees, grass, beach, fish, sky, water, spray, post, editor };
+const MODULES = { scatter, history, shore, swash, foam, caustics, ripples, terrain: surface, rocks, palms, trees, grass, beach, fish, sky, water, lakes, spray, post, editor };
 const SHADOW_RES = 2048;
 
 const query = Object.fromEntries(new URLSearchParams(location.search));
@@ -185,7 +186,9 @@ function fillFrame() {
   frame.set('uSunCol', [1.02, 1 - 0.09 * low, 0.965 - 0.27 * low, 1]);
   frame.set('uShadeCol', [0.7 - 0.06 * low, 0.72 - 0.08 * low, 0.88 - 0.04 * low, 1]);
   const gust = 0.75 + 0.25 * Math.sin(ctx.time * 0.31) + 0.2 * Math.sin(ctx.time * 0.83 + 1.7);
-  frame.set('uWind', [0.83, 0.56, params.wind * gust, ctx.time * 0.9]);
+  const wind = rad(params.bearing);
+  frame.set('uClimate', [params.snowLine, 0, 0, 0]);
+  frame.set('uWind', [Math.cos(wind), Math.sin(wind), params.wind * gust, ctx.time * 0.9]);
   // Seen from afar, waves and foam are drawn larger, as a painter would.
   const zoom = smoothstep(24, 170, camera.pose.dist);
   frame.set('uWave', [params.tide, params.wavePeriod, 0.3 * params.waveSize * (1 + 0.7 * zoom), 0.42 * params.breakers * params.waveSize]);

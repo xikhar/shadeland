@@ -13,6 +13,16 @@ A hand-painted tropical island that you can reshape while you look at it. The la
 
 Shadeland is made for desktop browsers with WebGL 2.
 
+## Highlands
+
+Open the studio panel (top right). **Highlands** replaces the island using the current seed, with a mountain chain, a lake, a river valley and a desert. Undo brings back the previous island. This uses the existing 256 m square, 1024 × 1024 heightfield.
+
+- **Climate:** lower Snow line to reveal snow on gentler slopes (38 turns it off). Lake fill raises water towards the lowest outlet of each substantial hollow. Set it to zero for dry basins. Basins update after edits, not during a stroke.
+- **Erode:** apply one pass of rainfall incision. Steeper slopes with more upstream cells lose more ground. Repeat to deepen gullies. This is not sediment transport or a live fluid simulation.
+- **Sand:** broad patches on dry land raise ridges on release. Changing Wind angle turns the breeze and affects new dunes; old dunes are sculpted ground. Use Light → Wind to adjust strength. Slopes deflect grass and shelter the lake and sand.
+
+Run the terrain and history checks with Node 22: `node --test test/*.mjs`.
+
 ## Run it locally
 
 With [Node.js](https://nodejs.org) installed, run `node serve.mjs` and open the address it prints. There is nothing to install or build.

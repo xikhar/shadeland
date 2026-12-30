@@ -16,6 +16,7 @@ const FIELDS = [
   ['uSunCol', 4], // rgb light tint in display space, w intensity
   ['uShadeCol', 4], // rgb tint multiplied into shadowed paint, w shadow strength
   ['uWind', 4], // xy direction in xz, z strength, w gust phase
+  ['uClimate', 4], // x snow line in metres (38 = off)
   ['uWave', 4], // sea level (m), period (s), run-up height (m), breaker height (m)
   ['uBeat', 4], // x wave periods elapsed: accumulated, so changing the period never jumps the sea
   ['uSea', 4], // foam amount, caustic strength, clarity, cloud amount

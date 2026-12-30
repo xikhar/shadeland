@@ -151,6 +151,13 @@ export class Terrain {
     this.base.set(this.heights);
   }
 
+  limitRelief(x0 = 0, z0 = 0, x1 = RES, z1 = RES) {
+    for (let z = z0; z < z1; z++) for (let i = z * RES + x0; i < z * RES + x1; i++)
+      this.heights[i] = clamp(this.heights[i], SEABED, CEILING[i]);
+    this.settle(x0, z0, x1, z1);
+    this.touch(x0, z0, x1, z1);
+  }
+
   generate(seed) {
     this.seed = seed;
     generateIsland(this.heights, RES, SIZE, seed);

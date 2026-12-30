@@ -2,6 +2,7 @@ import { clamp, lerp, noise2, rng, TAU } from '../core/math.js';
 import { dressCliffs } from './cliffs.js';
 import { HERO, heroRocks } from './hero.js';
 import { blur, REEFS } from './island.js';
+import { basins } from './highlands.js';
 
 // What can be placed on the island. Prop modules draw from these lists; the editor changes them.
 export const TYPES = ['rock', 'stack', 'slab', 'palm', 'tree', 'bush', 'plant', 'shell', 'pebble', 'driftwood'];
@@ -148,7 +149,7 @@ class Scatter {
   }
 
   /** Fills every list from the terrain; same seed and terrain give the same result. */
-  populate(seed) {
+  populate(seed, alpine = false) {
     const { terrain } = this.ctx, rand = rng(seed * 977 + 5), land = drain(new Habitats(terrain).survey()), { items } = this;
     const between = (a, b) => lerp(a, b, rand()), k = clamp(land.area / 17000, 0.3, 1.25), amount = (n) => Math.round(n * k);
     for (const t in items) items[t] = [];
@@ -225,6 +226,17 @@ class Scatter {
     fill('rock', amount(30), (h, s, sea, wall, shore) => h > -3.2 && h < -0.8 && s < 0.5 && wall > 9 && shore > 5, (x, z) => noise2(x / 22, z / 22, seed + 93) > 0.12 && wash(x, z, between(1, 2.6)));
     fill('rock', amount(14), (h, s) => h > 0.2 && h < 1.6 && s < 0.3, (x, z) => boulder(x, z, between(0.4, 1.1)));
 
+    if (alpine) {
+      const { wet, n } = basins(terrain);
+      const room = (p) => {
+        const x = Math.floor(p.x + n / 2), z = Math.floor(p.z + n / 2);
+        if (wet[z * n + x] || p.y > this.ctx.params.snowLine - 2) return false;
+        const k = terrain.paintRes / n;
+        if (terrain.paint[4 * (Math.floor(k*z)*terrain.paintRes + Math.floor(k*x))] > 70) return false;
+        return true;
+      };
+      for (const type of PLANTS) items[type] = type === 'palm' ? [] : items[type].filter(room);
+    }
     this.settle(everywhere);
     this.items.slab = this.dressed();
     this.strew(rand, land, amount, (x, z) => framed(x, z, 0));

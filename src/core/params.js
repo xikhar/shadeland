@@ -2,6 +2,9 @@ import { clamp } from './math.js';
 
 // Every tunable the user can change. The panel builds its sliders from this table.
 export const SCHEMA = {
+  snowLine: { group: 'Climate', label: 'Snow line', value: 38, min: 4, max: 38, step: 1 },
+  lakes: { group: 'Climate', label: 'Lake fill', value: 0, min: 0, max: 1, step: .05 },
+  bearing: { group: 'Climate', label: 'Wind angle', value: 34, min: 0, max: 360, step: 1 },
   tide: { group: 'Water', label: 'Tide', value: 0, min: -1.2, max: 2, step: 0.01 },
   waveSize: { group: 'Water', label: 'Wave size', value: 1, min: 0, max: 2.2, step: 0.01 },
   wavePeriod: { group: 'Water', label: 'Wave period', value: 5.4, min: 3, max: 11, step: 0.1 },

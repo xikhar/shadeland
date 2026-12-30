@@ -335,6 +335,13 @@ export function createPanel(host, ctx, { tools, controls, options, actions }) {
 
   body.append(
     el('div', { class: 'views', role: 'group', 'aria-label': 'Views' }, ...Object.entries(VIEW_LABELS).map(([view, label]) => chip(label, () => actions.view(view)))),
+    el('div', { class: 'row' },
+      chip('Highlands', () => {
+        actions.highlands(ctx.terrain.seed);
+        suggestName();
+        toast('Highlands grown from the current seed.', actions.undo);
+      }, 'dice', 'Replace the island with snowy peaks, a river valley and dunes'),
+      chip('Erode', () => { actions.erode(); toast('Rain cut the slopes.', actions.undo); }, 'reset', 'Cut gullies where runoff concentrates')),
     ...groups,
     el('div', { class: 'row reset' }, chip('Reset sliders', resetSliders, 'reset')),
     el('div', { class: 'world', role: 'group', 'aria-label': 'Island' },

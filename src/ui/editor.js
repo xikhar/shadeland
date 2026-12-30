@@ -19,7 +19,7 @@ const TOOLS = {
   flatten: { group: 'sculpt', label: 'Flatten', key: '5', options: SCULPT, does: 'Levels to where you start', shift: SMOOTH, glyph: [-14, 13, 14, 13, 0, 36, 0, 20, -6, 26, 0, 20, 6, 26, 0, 20] },
   cliff: { group: 'sculpt', label: 'Cliff', key: '6', options: ['size', 'strength', 'cliff'], does: 'Lifts a steep plateau', shift: SMOOTH, glyph: [-13, 15, 0, 15, 0, 15, 1, 32, 1, 32, 14, 32] },
   noise: { group: 'sculpt', label: 'Roughen', key: '7', options: SCULPT, does: 'Adds bumps and hollows', shift: SMOOTH, glyph: [-14, 17, -7, 29, -7, 29, 0, 17, 0, 17, 7, 31, 7, 31, 14, 18] },
-  'paint-sand': { group: 'paint', label: 'Sand', key: '8', options: SCULPT, does: 'Turns the ground to sand', tint: [0.95, 0.79, 0.56] },
+  'paint-sand': { group: 'paint', label: 'Sand', key: '8', options: SCULPT, does: 'Broad dry sand patches rise into dunes on release', tint: [0.95, 0.79, 0.56] },
   'paint-grass': { group: 'paint', label: 'Grass', key: '8', options: SCULPT, does: 'Turns the ground to meadow', tint: [0.66, 0.77, 0.42] },
   'paint-rock': { group: 'paint', label: 'Bare rock', key: '8', options: SCULPT, does: 'Turns the ground to rock', tint: [0.79, 0.66, 0.55] },
   'paint-auto': { group: 'paint', label: 'Natural', key: '8', options: SCULPT, does: 'Lets nature decide again', tint: [0.65, 0.8, 0.73] },
@@ -528,7 +528,7 @@ export default async function create(ctx) {
   }
   function endStroke() {
     if (!stroke) return;
-    ctx.world.commit();
+    ctx.world.commit(tool === 'paint-sand');
     stroke = null;
     if (TOOLS[tool].group === 'sculpt') rest = { x: pointer.x, y: pointer.y, left: false, free: false };
   }
@@ -737,6 +737,11 @@ export default async function create(ctx) {
     undo() { retrace(() => ctx.world.undo(), left.undo, left.redo); },
     redo() { retrace(() => ctx.world.redo(), left.redo, left.undo); },
     regenerate(seed) { replace(() => ctx.world.regenerate(seed)); },
+    highlands(seed) {
+      replace(() => ctx.world.regenerate(seed, true));
+      stand({ target: [-5, 8, -11], yaw: 12, pitch: 28, dist: 162, fov: 46 }, true);
+    },
+    erode() { finish(); ctx.world.erode(); },
     load(data) { replace(() => ctx.world.load(data)); },
     save() { endStroke(); return ctx.world.save(); },
     view(name) { stand(name); },
