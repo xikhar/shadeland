@@ -2,7 +2,7 @@ import './core/chunks.js';
 import { Camera, VIEWS } from './core/camera.js';
 import { FrameBlock } from './core/frame.js';
 import { blit, createTexture, Program, setState, Target } from './core/gl.js';
-import { clamp, mat4, rad, smoothstep } from './core/math.js';
+import { clamp, lerp, mat4, rad, smoothstep } from './core/math.js';
 import { createParams } from './core/params.js';
 import { guardContext, guardReload, rescue, withoutWebGL } from './core/rescue.js';
 import { buildTextures } from './core/textures.js';
@@ -24,6 +24,7 @@ import spray from './water/spray.js';
 import swash from './water/swash.js';
 import water from './water/water.js';
 import history from './world/history.js';
+import { flashAt, lightAt, sunAt } from './world/looks.js';
 import scatter from './world/scatter.js';
 import { SEABED, SIZE, RES, Terrain } from './world/terrain.js';
 
@@ -70,6 +71,10 @@ const ctx = {
   objectsDirty: true, // set when rocks change; the object map is redrawn and objectVersion advances
   objectVersion: 0,
   afterFrame: null, // called once, right after the next picture is finished and still readable
+  fixed: null, // [width, height] in pixels while a picture of a set size is drawn
+  direct: null, // moves the camera before every live frame while a film plays
+  directed: false, // true while a film has the camera
+  held: false, // true while a recording draws the frames itself
   time: queryNumber('t', 0, 0, 1e6),
   beat: 0, // wave periods elapsed
   dt: 0,
@@ -88,6 +93,13 @@ const ctx = {
   },
 };
 api.ctx = ctx;
+// The hour takes the sun with it; whoever wants it elsewhere sets the sun afterwards.
+ctx.params.on((key, hour) => {
+  if (key !== 'hour') return;
+  const [azimuth, elevation] = sunAt(hour);
+  ctx.params.set('sunAzimuth', azimuth);
+  ctx.params.set('sunElevation', elevation);
+});
 
 shared._fallback = createTexture(gl, { w: 1, h: 1, format: 'rgba8', data: new Uint8Array([0, 0, 0, 0]) });
 shared._shadowFallback = createTexture(gl, { w: 1, h: 1, format: 'depth32f', data: new Float32Array([1]), compare: true });
@@ -128,10 +140,10 @@ function adapt(ms) {
 
 const { targets } = ctx;
 function resize() {
-  const cw = Math.max(1, canvas.clientWidth), ch = Math.max(1, canvas.clientHeight);
+  const [cw, ch] = ctx.fixed || [Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight)];
   const native = Math.min(devicePixelRatio * sharpen, 2, Math.sqrt(PIXEL_BUDGET / (cw * ch)));
   const wanted = queryNumber('dpr', native * STEPS[step], 0.25, 4) * ctx.params.resolution;
-  const scale = Math.min(wanted, SIDE_LIMIT / Math.max(cw, ch), Math.sqrt(pixelLimit / (cw * ch)));
+  const scale = ctx.fixed ? 1 : Math.min(wanted, SIDE_LIMIT / Math.max(cw, ch), Math.sqrt(pixelLimit / (cw * ch)));
   const w = Math.max(2, Math.floor(cw * scale)), h = Math.max(2, Math.floor(ch * scale));
   if (Object.keys(screens).every((name) => targets[name]?.w === w && targets[name].h === h)) return;
   if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
@@ -190,9 +202,22 @@ function fillFrame() {
   const zoom = smoothstep(24, 170, camera.pose.dist);
   frame.set('uWave', [params.tide, params.wavePeriod, 0.3 * params.waveSize * (1 + 0.7 * zoom), 0.42 * params.breakers * params.waveSize]);
   frame.set('uBeat', [ctx.beat, 0, 0, 0]);
-  frame.set('uSea', [params.foam, params.caustics, params.clarity, params.clouds]);
   frame.set('uPaint', [params.ink, params.wash, params.grain, zoom]);
   frame.set('uWorld', [SIZE, 1 / SIZE, RES, SEABED]);
+  const light = (ctx.light = lightAt(params.hour, params.rain)), other = params.mist > 0 || params.rain > 0 || light.own > 0 ? 1 : 0;
+  const night = smoothstep(19.1, 20.2, params.hour) + 1 - smoothstep(4.4, 5.6, params.hour);
+  // The net of light on the sea floor goes out with the sun.
+  frame.set('uSea', [params.foam, params.caustics * lerp(1, 0.15, Math.max(light.dark, params.rain)), params.clarity, params.clouds]);
+  frame.set('uSunTint', [...light.sun, other]);
+  frame.set('uShadeTint', [...light.shade, 0]);
+  frame.set('uSeaTint', [...light.sea, light.stars]);
+  frame.set('uFoamTint', [...light.foam, flashAt(ctx.time, params.rain)]);
+  frame.set('uCloudTint', [...light.cloud, params.rain]);
+  frame.set('uSkyRim', [...light.rim, light.own]);
+  frame.set('uSkyLow', [...light.low, night]);
+  frame.set('uSkyHigh', [...light.high, 0]);
+  frame.set('uAir', [...light.air, params.mist]);
+  frame.set('uGlow', [...light.glow, 0]);
   frame.upload();
 }
 
@@ -372,8 +397,9 @@ function loop(now) {
   requestAnimationFrame(loop);
   const ms = now - last, dt = Math.min(ms / 1000, 0.1);
   last = now;
-  if (api.frozen) return;
+  if (api.frozen || ctx.held) return;
   adapt(ms);
+  ctx.direct?.(dt);
   ctx.time += dt;
   ctx.beat += dt / ctx.params.wavePeriod;
   timed(() => render(dt));
@@ -403,8 +429,29 @@ api.shot = ({ view, t = ctx.time, warm = 0, params = {} } = {}) => {
   return { errors: api.errors, eye: ctx.camera.eye, size: [canvas.width, canvas.height] };
 };
 
+/** Moves the clock by `dt` and draws: what a recording uses in place of the live loop. */
+ctx.step = (dt) => {
+  ctx.time += dt;
+  ctx.beat += dt / ctx.params.wavePeriod;
+  render(dt);
+};
+/** Small pictures of the present view under other slider values: draws each set of `list` and hands `take(i, canvas)` the result. */
+ctx.preview = (list, size, take) => {
+  const { params } = ctx, kept = { ...params };
+  ctx.fixed = size;
+  list.forEach((values, i) => {
+    Object.assign(params, values); // unannounced: nothing but the shaders shall notice
+    render(0);
+    take(i, canvas);
+  });
+  Object.assign(params, kept);
+  ctx.fixed = null;
+  render(0);
+};
+
 await boot();
 restore();
+if (!rescue.world) ctx.studio?.open(query); // after a reload the island is already as the user left it
 api.ready = true;
 document.body.dataset.state = 'ready';
 if (api.frozen) {

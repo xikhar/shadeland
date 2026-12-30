@@ -2,6 +2,9 @@ import { VIEWS } from '../core/camera.js';
 import { drawFullscreen, FULLSCREEN_VS, Mesh, setState, Target } from '../core/gl.js';
 import { landmarkViews } from '../core/landmarks.js';
 import { add, clamp, dot, lerp, rad, scale, smoothstep, sub, TAU } from '../core/math.js';
+import { SCHEMA } from '../core/params.js';
+import { LOOKS, lookValues } from '../world/looks.js';
+import { createFilm } from './film.js';
 import { createPanel } from './panel.js';
 
 const mac = /Mac|iP(hone|ad)/.test(navigator.platform);
@@ -415,6 +418,7 @@ export default async function create(ctx) {
 
   const held = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0);
   function moveCamera(dt) {
+    if (ctx.directed) return;
     const { goal, pose } = camera, ease = calm.matches ? 1 : 1 - Math.exp(-dt * 8);
     glide.right = lerp(glide.right, held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft'), ease);
     glide.forward = lerp(glide.forward, held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown'), ease);
@@ -712,6 +716,7 @@ export default async function create(ctx) {
     // Whatever the hand was doing ends with the island it was doing it to; only a new press may touch the next one.
     finish();
     rest = null;
+    stopLook();
     const { seed } = terrain, pose = whereabouts(), name = Object.keys(VIEWS).find((key) => alike(camera.resolve(key), pose));
     change();
     if (terrain.seed === seed) return; // the same coast, so the place still means something
@@ -724,13 +729,55 @@ export default async function create(ctx) {
   /** Undo and redo bring back the place together with the island it belongs to. */
   function retrace(change, from, to) {
     endStroke();
+    stopLook();
     const { seed } = terrain, pose = whereabouts();
     change();
     if (terrain.seed === seed || !from.length) return;
     to.push(pose);
     stand(from.pop(), true);
   }
+  /** Slider values a look gives for the way the camera faces now. */
+  const lookOf = (id) => lookValues(id, whereabouts().yaw, SCHEMA);
+  let travel = null;
+  const stopLook = () => { travel = null; };
+  function changeLight(to, immediate = false, id = null) {
+    const from = Object.fromEntries(Object.keys(to).map((key) => [key, params[key]]));
+    travel = { from, to, start: ctx.time, id };
+    if (immediate || calm.matches) updateLight(true);
+  }
+  function updateLight(finish = false) {
+    if (!travel) return;
+    const { from, to, start } = travel;
+    const t = finish || calm.matches ? 1 : smoothstep(0, 2.25, ctx.time - start);
+    if (t === 1) stopLook();
+    // Set the hour first. Its automatic sun position gives way to the look's own sun.
+    for (const key in to) {
+      const period = key === 'hour' ? 24 : key === 'sunAzimuth' ? 360 : 0;
+      let delta = to[key] - from[key];
+      if (period) delta -= Math.round(delta / period) * period;
+      const v = from[key] + delta * t;
+      params.set(key, t === 1 ? to[key] : period ? (v + period) % period : v);
+    }
+  }
   const actions = {
+    film: createFilm(ctx),
+    stopLook,
+    look(id, immediate = false) { changeLight(lookOf(id), immediate, id); },
+    weather(key) {
+      const value = travel?.to[key] ?? params[key];
+      const weather = travel && !travel.id ? travel.to : { rain: params.rain, mist: params.mist };
+      changeLight({ ...weather, [key]: value ? 0 : key === 'rain' ? 0.65 : 0.85 });
+    },
+    weatherOn: (key) => (travel?.to[key] ?? params[key]) > 0,
+    /** Whether the sliders still are as the look set them, whichever way the sun was turned. */
+    inLook: (id) => travel ? travel.id === id : Object.entries(lookOf(id)).every(([key, v]) => key === 'sunAzimuth' || params[key] === v),
+    /** Draws the present view in every look; `take(id, canvas)` gets each. */
+    lookPictures(size, take) {
+      const ids = Object.keys(LOOKS);
+      overlay = false;
+      ctx.preview(ids.map(lookOf), size, (i, picture) => take(ids[i], picture));
+      overlay = true;
+    },
     mod: mac ? '⌘' : 'Ctrl',
     pick,
     toggleUi,
@@ -747,6 +794,13 @@ export default async function create(ctx) {
         overlay = true;
         canvas.toBlob(done, 'image/png');
       };
+    },
+  };
+  /** Opens the island as an address asks for it: ?look=blue */
+  ctx.studio = {
+    actions,
+    open(query) {
+      if (Object.hasOwn(LOOKS, query.look ?? '')) actions.look(query.look, true);
     },
   };
   const panel = createPanel(document.getElementById('ui'), ctx, { tools: TOOLS, controls, options, actions });
@@ -997,6 +1051,7 @@ export default async function create(ctx) {
       hearSight();
       aim();
       if (dt > 0) {
+        updateLight();
         if (stroke && brush.on && !(pointer.touch && !stroke.time && performance.now() - drag.at < PINCH_WAIT)) work(dt);
         moveCamera(dt);
       }

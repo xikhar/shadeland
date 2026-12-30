@@ -9,9 +9,12 @@ export const SCHEMA = {
   foam: { group: 'Water', label: 'Foam', value: 1, min: 0, max: 2, step: 0.01 },
   caustics: { group: 'Water', label: 'Caustics', value: 1, min: 0, max: 2, step: 0.01 },
   clarity: { group: 'Water', label: 'Clarity', value: 1, min: 0.3, max: 2.5, step: 0.01 },
+  hour: { group: 'Light', label: 'Hour', value: 12, min: 0, max: 24, step: 0.05 }, // moves the sun with it, so it stands before the sun
   sunAzimuth: { group: 'Light', label: 'Sun direction', value: 312, min: 0, max: 360, step: 1 },
   sunElevation: { group: 'Light', label: 'Sun height', value: 54, min: 12, max: 88, step: 1 },
   clouds: { group: 'Light', label: 'Clouds', value: 1, min: 0, max: 2, step: 0.01 },
+  mist: { group: 'Light', label: 'Mist', value: 0, min: 0, max: 1, step: 0.01 },
+  rain: { group: 'Light', label: 'Rain', value: 0, min: 0, max: 1, step: 0.01 },
   wind: { group: 'Light', label: 'Wind', value: 1, min: 0, max: 2.5, step: 0.01 },
   ink: { group: 'Paint', label: 'Ink lines', value: 1, min: 0, max: 2, step: 0.01 },
   wash: { group: 'Paint', label: 'Brush wash', value: 1, min: 0, max: 2, step: 0.01 },

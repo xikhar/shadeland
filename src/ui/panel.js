@@ -1,5 +1,7 @@
 import { SCHEMA } from '../core/params.js';
 import { clamp, hash2, noise2 } from '../core/math.js';
+import { LOOKS } from '../world/looks.js';
+import { FORMATS, frameOf, MOVES } from './film.js';
 
 // Icons are pen lines over a loose colour wash that deliberately misses the outline a little.
 const W = (d, fill) => `<path class="wash"${fill ? ` style="fill:${fill}"` : ''} d="${d}"/>`;
@@ -38,6 +40,14 @@ const ICONS = {
   chevron: L('M6.5 9.6c1.8 1.8 3.6 3.5 5.5 5.3 1.8-1.9 3.6-3.6 5.5-5.4'),
   close: L('M6.3 6.5c3.8 3.6 7.6 7.2 11.3 11.1M17.5 6.3C13.8 10 10.2 13.7 6.5 17.6'),
 };
+Object.assign(ICONS, {
+  rain: W('M5 14C0 10 5 6 8 7C10 1 17 4 17 7C24 7 22 14 19 14Z', '#a8cfdb') + L('M5 13C0 12 3 6 7 7C9 1 16 3 17 7C22 6 23 12 19 13H5M7 16l-1 2M12 16l-2 4M17 16l-1 2'),
+  mist: W(BLOT, '#a5cebb') + L('M3 9c5 1 11-2 17-.5M6 13c6 .5 11-2 16-.5M2 17c5 .6 10-1.6 16-1'),
+  film: W('M4.4 9h11.8v9.4H4.4z', '#a5cebb') + L('M3.6 8.4h12.8v10H3.6zM16.6 12l4.6-2.6v8L16.6 15') + L('M7 5.6a1.7 1.7 0 1 0 .1 0M12.4 5a2 2 0 1 0 .1 0'),
+  play: W('M8 5.6l11 6.6-11 6.6z', '#a5cebb') + L('M7.4 4.6l12.2 7.4L7.4 19.6z'),
+  record: W('M12 6.4a5.8 5.8 0 1 0 .1 0', '#e88a72') + L('M12 5a7 7 0 1 0 .1 0'),
+  stop: W('M7 7h10.4v10.4H7z') + L('M6.4 6.4h11.4v11.4H6.4z'),
+});
 const GROUPS = { sculpt: 'Sculpt', paint: 'Paint', place: 'Place' };
 const VIEW_LABELS = { hero: 'Waves shot', island: 'Island', beach: 'Beach', cliffs: 'Cliffs', low: 'Low', top: 'Top' };
 const SLOTS = 'shadeland.saves', HELP = 'shadeland.help', OPEN = 'shadeland.panel';
@@ -197,7 +207,8 @@ export function createPanel(host, ctx, { tools, controls, options, actions }) {
     const out = el('output', {});
     const input = el('input', {
       type: 'range', min, max, step, 'aria-label': label, title: hint,
-      oninput: () => { oninput(+input.value); show(+input.value); },
+      onpointerdown: () => { actions.stopLook(); markLook(); },
+      oninput: () => { actions.stopLook(); oninput(+input.value); show(+input.value); },
       ondblclick: () => reset != null && commit(reset),
       onkeydown: (e) => { if (reset != null && (e.key === 'Backspace' || e.key === 'Delete')) commit(reset); },
     });
@@ -208,7 +219,7 @@ export function createPanel(host, ctx, { tools, controls, options, actions }) {
       if (out.textContent !== text) out.textContent = text;
       input.setAttribute('aria-valuetext', text);
     };
-    const commit = (v) => { oninput(v); show(v); };
+    const commit = (v) => { actions.stopLook(); oninput(v); show(v); };
     show(value);
     return { node: el('label', { class: 'slider' }, el('span', {}, label), input, out), show };
   }
@@ -234,6 +245,8 @@ export function createPanel(host, ctx, { tools, controls, options, actions }) {
     fold.dataset.tip = open ? 'Close' : 'Views, light, water and saves';
   }
 
+  const chip = (label, onclick, name, note) => el('button', { type: 'button', class: 'chip', 'data-tip': note, onclick, html: `${name ? icon(name) : ''}<span>${label}</span>` });
+  const weather = Object.fromEntries(['rain', 'mist'].map((key) => [key, chip(SCHEMA[key].label, () => { actions.weather(key); markLook(); }, key)]));
   const sliders = {};
   const slidersOf = (group) => Object.entries(SCHEMA).filter(([, s]) => s.group === group).map(([key, s]) => {
     const digits = s.step >= 1 ? 0 : s.step >= 0.1 ? 1 : 2;
@@ -242,15 +255,95 @@ export function createPanel(host, ctx, { tools, controls, options, actions }) {
   });
   // The World sliders sit with the island actions; every other group folds.
   const groups = [...new Set(Object.values(SCHEMA).map((s) => s.group))].filter((group) => group !== 'World').map((group) =>
-    el('details', { name: 'studio' }, el('summary', { html: `<span>${group}</span>${icon('chevron')}` }), ...slidersOf(group)));
+    el('details', { name: 'studio' }, el('summary', { html: `<span>${group}</span>${icon('chevron')}` }), group === 'Light' && el('div', { class: 'row' }, ...Object.values(weather)), ...slidersOf(group)));
   params.on((key, value) => sliders[key]?.show(value));
   function resetSliders() {
+    actions.stopLook();
     const before = Object.keys(SCHEMA).map((key) => [key, params[key]]);
     for (const key in SCHEMA) params.set(key, SCHEMA[key].value);
     toast('All sliders are back at their start.', () => before.forEach(([key, value]) => params.set(key, value)));
   }
 
-  const chip = (label, onclick, name, note) => el('button', { type: 'button', class: 'chip', 'data-tip': note, onclick, html: `${name ? icon(name) : ''}<span>${label}</span>` });
+  // Looks: the open island drawn in every look; pressing a card takes the light there.
+  const CARD = [216, 132];
+  const cards = Object.fromEntries(Object.entries(LOOKS).map(([id, { name, about, swatch: [sky, light, land] }]) => {
+    const picture = el('canvas', { width: CARD[0], height: CARD[1], 'aria-hidden': 'true', style: `background: linear-gradient(${sky}, ${light} 58%, ${land} 60%)` });
+    return [id, el('button', { type: 'button', class: 'look', 'aria-label': name, 'aria-pressed': 'false', 'data-tip': name, 'data-note': about, onclick: () => { actions.look(id); markLook(); } }, picture, el('span', {}, name))];
+  }));
+  let marking = 0;
+  function markLook() {
+    if (marking) return;
+    marking = requestAnimationFrame(() => {
+      marking = 0;
+      for (const id in cards) cards[id].setAttribute('aria-pressed', String(actions.inLook(id)));
+      for (const key in weather) weather[key].setAttribute('aria-pressed', String(actions.weatherOn(key)));
+    });
+  }
+  params.on(markLook);
+  markLook();
+  function drawLooks() {
+    if (window.__sw.ready && !actions.film.busy) actions.lookPictures(CARD, (id, picture) => cards[id].firstChild.getContext('2d').drawImage(picture, 0, 0));
+  }
+  const looks = el('details', { name: 'studio', ontoggle: () => looks.open && requestAnimationFrame(() => { drawLooks(); markLook(); }) },
+    el('summary', { html: `<span>Looks</span>${icon('chevron')}` }), el('div', { class: 'looks', role: 'group', 'aria-label': 'Looks' }, ...Object.values(cards)));
+
+  // Film: a move, a shape, and either a look at it or a video file.
+  const shot = { move: 'push', format: 'free', seconds: MOVES.push.seconds };
+  const mask = el('div', { class: 'mask', 'aria-hidden': 'true' });
+  const barName = el('strong', {}), barFill = el('i', {}), barStop = el('button', { type: 'button', class: 'chip', onclick: () => actions.film.stop(), html: `${icon('stop')}<span>Stop</span>` });
+  const bar = paper(el('div', { class: 'strip filmbar', role: 'status' }, barName, el('div', { class: 'progress' }, barFill), barStop));
+  function showMask() {
+    const on = (film.open || actions.film.busy) && shot.format !== 'free' && !ctx.fixed;
+    mask.classList.toggle('on', on);
+    if (!on) return;
+    const [x, y, w, h] = frameOf(shot.format, innerWidth, innerHeight);
+    Object.assign(mask.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  }
+  addEventListener('resize', showMask);
+  const pressed = (group, id) => { for (const key in group) group[key].setAttribute('aria-pressed', String(key === id)); };
+  const pickChip = (label, about, onclick) => el('button', { type: 'button', class: 'chip pick', 'aria-pressed': 'false', 'data-tip': label, 'data-note': about, onclick }, label);
+  const formatChips = Object.fromEntries(Object.entries(FORMATS).map(([id, f]) => [id, pickChip(f.label, f.about, () => { shot.format = id; pressed(formatChips, id); showMask(); })]));
+  const length = slider({ label: 'Seconds', min: 3, max: 30, step: 1, value: shot.seconds, format: (v) => v.toFixed(0), oninput: (v) => (shot.seconds = v) });
+  const moveChips = Object.fromEntries(Object.entries(MOVES).map(([id, m]) => [id, pickChip(m.label, m.about, () => { shot.move = id; shot.seconds = m.seconds; length.show(m.seconds); pressed(moveChips, id); })]));
+  async function roll(record) {
+    if (actions.film.busy) return;
+    actions.stopLook();
+    const { label } = MOVES[shot.move], onProgress = (u) => (barFill.style.width = `${(u * 100).toFixed(1)}%`);
+    barName.textContent = record ? `Recording “${label}”` : label;
+    onProgress(0);
+    host.classList.add('filming');
+    for (const part of [rail, panel, strip]) part.inert = true;
+    bar.classList.add('on');
+    canvasFit(record);
+    let video = null, note = '';
+    try {
+      const run = record ? actions.film.record(shot.move, { ...shot, onProgress }) : actions.film.play(shot.move, { ...shot, onProgress });
+      showMask();
+      video = await run;
+      if (record) note = video ? 'Video saved.' : 'Recording stopped.';
+    } catch (e) {
+      note = e.message;
+    }
+    canvasFit(false);
+    host.classList.remove('filming');
+    bar.classList.remove('on');
+    for (const part of [rail, panel, strip]) part.inert = false;
+    showMask();
+    if (record && video) download(video, `${fileName(saveName.value)}-${shot.move}.mp4`);
+    if (note) toast(note);
+  }
+  /** While a recording draws in its own shape, the window shows all of it. */
+  const canvasFit = (on) => ctx.canvas.classList.toggle('recording', on && shot.format !== 'free');
+  const film = el('details', { name: 'studio', ontoggle: () => showMask() }, el('summary', { html: `<span>Film</span>${icon('chevron')}` }),
+    el('div', { class: 'film' },
+      el('div', { class: 'formats', role: 'group', 'aria-label': 'Shape' }, ...Object.values(formatChips)),
+      el('div', { class: 'moves', role: 'group', 'aria-label': 'Camera move' }, ...Object.values(moveChips)),
+      length.node,
+      el('div', { class: 'row' }, el('button', { type: 'button', class: 'chip', 'data-tip': 'Preview', 'data-note': 'Starts from the view you have now', onclick: () => roll(false), html: `${icon('play')}<span>Preview</span>` }),
+        el('button', { type: 'button', class: 'chip', 'data-tip': 'Record video', 'data-note': 'Draws every frame and saves an MP4', onclick: () => roll(true), html: `${icon('record')}<span>Record</span>` }))));
+  pressed(formatChips, shot.format);
+  pressed(moveChips, shot.move);
+
   const seed = el('input', {
     type: 'number', min: 1, max: 999999, step: 1, value: ctx.terrain.seed, 'aria-label': 'Island seed',
     onfocus: () => requestAnimationFrame(() => seed.select()),
@@ -335,6 +428,7 @@ export function createPanel(host, ctx, { tools, controls, options, actions }) {
 
   body.append(
     el('div', { class: 'views', role: 'group', 'aria-label': 'Views' }, ...Object.entries(VIEW_LABELS).map(([view, label]) => chip(label, () => actions.view(view)))),
+    looks, film,
     ...groups,
     el('div', { class: 'row reset' }, chip('Reset sliders', resetSliders, 'reset')),
     el('div', { class: 'world', role: 'group', 'aria-label': 'Island' },
@@ -366,7 +460,7 @@ export function createPanel(host, ctx, { tools, controls, options, actions }) {
 
   const readout = el('div', { class: 'readout', 'aria-hidden': 'true' });
   const peek = el('button', { type: 'button', class: 'peek', 'aria-label': 'Show the interface', html: icon('look'), onclick: actions.toggleUi });
-  host.append(rail, panel, strip, readout, tip, message, peek);
+  host.append(mask, rail, panel, strip, bar, readout, tip, message, peek);
   setOpen(innerWidth > 720 && store.get(OPEN, innerWidth >= 1000));
 
   // While the interface is hidden, any movement of the pointer shows the way back for two seconds.

@@ -18,6 +18,7 @@ const FIELDS = {
   y: [-100, 100], scale: [1e-3, 100], yaw: [-1e3, 1e3], seed: [0, 1], variant: [0, 999, true], tint: [0, 1], traced: [0, 999, true],
   squash: [1e-3, 20], lean: [-1e3, 1e3], nx: [-1, 1], ny: [-1, 1], nz: [-1, 1], high: [1e-3, 100], out: [-100, 100], run: [0, 100], skew: [-10, 10],
 };
+const HOURLY = ['hour', 'mist', 'rain']; // missing in older files: such an island is shown at noon in clear weather
 const REQUIRED = ['x', 'y', 'z', 'scale', 'yaw', 'seed', 'variant'];
 const NEEDS = { traced: ['squash'], high: ['out', 'run', 'skew', 'cell'] }; // fields that only make sense together with others
 const STONES = new Set(['rock', 'stack', 'slab', 'pebble']); // their `tint` is the name of a palette
@@ -300,6 +301,7 @@ export default async function create(ctx) {
       if (!isTable(values)) throw new Error('bad settings');
       const wanted = {};
       for (const key of SAVED) {
+        if (HOURLY.includes(key) && !Object.hasOwn(values, key)) wanted[key] = SCHEMA[key].value;
         if (!Object.hasOwn(values, key)) continue;
         if (!Number.isFinite(values[key])) throw new Error(`bad ${key}`);
         wanted[key] = clamp(values[key], SCHEMA[key].min, SCHEMA[key].max);
